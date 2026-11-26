@@ -28,7 +28,7 @@ export function TaskBoard({ projectId, items, canWrite, lane }: {
   const [query, setQuery] = useState('');
   const [priority, setPriority] = useState<TaskPriority | ''>('');
   const [showArchived, setShowArchived] = useState(false);
-  const [collapsed, setCollapsed] = useState<Partial<Record<BoardLane, boolean>>>({});
+  const [collapsed, setCollapsed] = useState<Partial<Record<BoardLane, boolean>>>({ completed: true });
   const boardId = useId();
   const currentYear = boardDate.format(new Date()).slice(0, 4);
   const board = useRef<HTMLDivElement>(null);

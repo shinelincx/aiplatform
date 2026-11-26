@@ -19,7 +19,16 @@ function field(label: string, value: string) {
     + `<span class="sr-only">${label}：</span><span class="tcard__value" title="${value}">${value}</span></span>`;
 }
 
-test('renders expanded stages in order with requirement titles and creation times', () => {
+function laneBody(section: string, title: string, expanded: boolean) {
+  const listId = section.match(/aria-controls="([^"]+)"/)?.[1];
+  expect(listId).toBeDefined();
+  expect(section).toContain(`aria-expanded="${expanded}" aria-controls="${listId}" aria-label="${expanded ? '收缩' : '展开'}${title}"`);
+  const body = section.match(/<div class="lane__body"[^>]*>/);
+  expect(body?.[0]).toBe(`<div class="lane__body" id="${listId}"${expanded ? '' : ' hidden=""'}>`);
+  return section.slice(body?.index);
+}
+
+test('renders stages in order with an empty collapsed completed lane and existing card details', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
   try {
@@ -31,10 +40,18 @@ test('renders expanded stages in order with requirement titles and creation time
     ] as const;
     const boardItems = items.map((task) => ({ ...task, code: 'NOT-SHOWN', archivedAt: null }));
     const html = renderToStaticMarkup(<TaskBoard projectId="project" items={boardItems} canWrite={false} />);
-    expect(html.match(/aria-expanded="true"/g)).toHaveLength(7);
-    expect(html).not.toContain(' hidden=""');
-    expect([...html.matchAll(/<h2>(.*?)<\/h2>/g)].map(([, title]) => title))
+    const sections = [...html.matchAll(/<section\b[^>]*>.*?<\/section>/gs)].map(([section]) => section);
+    const titles = sections.map((section) => section.match(/<h2>(.*?)<\/h2>/)?.[1] ?? '');
+    expect(titles)
       .toEqual(['规划', '审批', '待派发', '执行', '测试', '评审', '完成']);
+    sections.forEach((section, index) => {
+      const title = titles[index];
+      const body = laneBody(section, title, title !== '完成');
+      if (title === '完成') {
+        expect(section).toContain('<small>COMPLETED</small><b>0</b>');
+        expect(body).toContain('<p class="lane__empty">暂无任务</p>');
+      }
+    });
     expect(taskCards(html).map(({ href }) => new URLSearchParams(href.slice(2)).get('task')))
       .toEqual(['draft', 'plan', 'approved']);
 
@@ -56,6 +73,23 @@ test('renders expanded stages in order with requirement titles and creation time
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('keeps completed cards in the initially hidden completed lane and counts only unarchived tasks', () => {
+  const completed = {
+    id: 'completed', code: 'DONE-1', title: '已完成任务', status: 'COMPLETED',
+    archivedAt: null, createdAt: '2026-01-01T00:00:00Z',
+  };
+  const html = renderToStaticMarkup(<TaskBoard projectId="project" canWrite={false} items={[
+    completed,
+    { ...completed, id: 'archived', archivedAt: completed.createdAt },
+  ]} />);
+  const section = html.match(/<h2>完成<\/h2>.*?<\/section>/s)?.[0] ?? '';
+  expect(section).toContain('<small>COMPLETED</small><b>1</b>');
+  const body = laneBody(section, '完成', false);
+  expect(taskCards(body).map(({ href }) => href)).toEqual(['/?project=project&section=tasks&task=completed']);
+  expect(taskCard(body, 'completed')).toContain('已完成任务');
+  expect(html).not.toContain('task=archived');
 });
 
 test('keeps execution failures and pending decisions visible on timeline cards', () => {
@@ -110,10 +144,8 @@ test('displays missing and unknown fields independently and groups unmatched tas
   const neutral = html.slice(html.indexOf('<h2>未归类任务</h2>'));
   expect(html.indexOf('<h2>完成</h2>')).toBeLessThan(html.indexOf('<h2>未归类任务</h2>'));
   expect(neutral).toContain('<h2>未归类任务</h2><b>5</b>');
-  const listId = neutral.match(/aria-expanded="true" aria-controls="([^"]+)" aria-label="收缩未归类任务"/)?.[1];
-  expect(listId).toBeDefined();
-  expect(neutral).toContain(`<div class="lane__body" id="${listId}">`);
-  expect(taskCards(neutral).map(({ href }) => new URLSearchParams(href.slice(2)).get('task')))
+  const body = laneBody(neutral, '未归类任务', true);
+  expect(taskCards(body).map(({ href }) => new URLSearchParams(href.slice(2)).get('task')))
     .toEqual(['missing-status', 'null-status', 'empty-status', 'inherited-status', 'long-status']);
 });
 
